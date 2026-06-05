@@ -1,0 +1,957 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="E761 Inventory">
+<meta name="theme-color" content="#111827">
+<meta name="description" content="Engine 761 Quick Inventory Checklist - works offline after first load">
+<title>Engine 761 • Quick Inventory Check</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+<style>
+:root {
+  --fire-red: #b91c1c;
+}
+body { font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+.item-row { transition: background-color 0.1s ease; }
+.item-row:hover { background-color: #1f2937; }
+.item-row.checked { background-color: #052e16; }
+.checkbox { width: 28px; height: 28px; accent-color: #b91c1c; cursor: pointer; }
+.section-header { cursor: pointer; }
+.progress-bar { transition: width 0.2s ease; }
+.missing-item { font-size: 0.95rem; }
+@media print {
+  .no-print, .fixed, #check-time, #overall-progress, .progress-bar, .text-zinc-400 { display: none !important; }
+  @page {
+    size: letter portrait;
+    margin: 0.35in;
+  }
+  body { 
+    background: white !important; 
+    color: black !important; 
+    font-size: 5.5pt; 
+    line-height: 1.08; 
+    margin: 0; 
+    padding: 0; 
+    font-family: system-ui, Arial, sans-serif; 
+  }
+  .max-w-3xl { 
+    max-width: 100% !important; 
+    margin: 0 !important; 
+    padding: 0 !important; 
+    width: 100% !important;
+  }
+  .max-w-3xl::before {
+    content: "ENGINE 761 INVENTORY CHECKLIST";
+    display: block;
+    font-size: 7pt;
+    font-weight: 700;
+    text-align: center;
+    margin: 0 0 3px 0;
+    letter-spacing: 0.5px;
+    page-break-after: avoid;
+  }
+  #sections-container {
+    /* Single column for reliable pagination - avoids column flow cutting text between pages */
+    column-count: 1;
+    font-size: 5.5pt;
+    width: 100%;
+  }
+  .section-header {
+    background: #f3f4f6 !important;
+    color: #111827 !important;
+    font-size: 6pt !important;
+    font-weight: 700 !important;
+    padding: 1px 2px !important;
+    margin: 4px 0 1px !important;
+    break-after: avoid;
+    break-inside: avoid;
+    border-bottom: 0.5px solid #ccc;
+    page-break-after: avoid;
+  }
+  .section-content { display: block !important; }
+  .item-row {
+    background: white !important;
+    padding: 0.3px 1px !important;
+    margin: 0 !important;
+    border-bottom: 0.25px solid #e5e5e5;
+    break-inside: avoid;
+    page-break-inside: avoid;
+    display: flex !important;
+    align-items: flex-start;
+    gap: 1.5px;
+    font-size: 5.5pt;
+    box-sizing: border-box;
+    max-width: 100%;
+    overflow: visible;
+  }
+  .item-text {
+    color: #111827 !important;
+    line-height: 1.05;
+    flex: 1;
+    overflow-wrap: break-word;
+    word-break: break-word;
+    hyphens: auto;
+    white-space: normal;
+  }
+  .item-row.checked .item-text { text-decoration: line-through; color: #666 !important; }
+  .checkbox {
+    width: 7px;
+    height: 7px;
+    margin: 0 1px 0 0;
+    flex-shrink: 0;
+  }
+  .bg-zinc-950, .bg-zinc-900, .bg-zinc-800 { background: white !important; }
+  .text-red-300, .text-red-400, .text-red-500 { color: #b91c1c !important; }
+  .note-btn, .notes-wrap, .note-input, .notes-input { display: none !important; }
+  .pb-24 { padding-bottom: 0 !important; }
+  .item-row:hover { background: white !important; }
+}
+.note-input { font-size: 0.8rem; padding: 2px 6px; background: #111827; border: 1px solid #374151; color: #e5e7eb; border-radius: 4px; }
+.note-input:focus { outline: none; border-color: #b91c1c; }
+</style>
+</head>
+<body class="bg-zinc-950 text-zinc-200">
+<div class="max-w-3xl mx-auto min-h-screen pb-24">
+  <!-- Header -->
+  <div class="bg-zinc-900 border-b border-zinc-800 sticky top-0 z-50 no-print">
+    <div class="px-4 py-3 flex items-center justify-between">
+      <div class="flex items-center gap-x-3">
+        <div class="w-10 h-10 bg-red-700 rounded-full flex items-center justify-center">
+          <i class="fa-solid fa-fire-extinguisher text-white text-2xl"></i>
+        </div>
+        <div>
+          <div class="font-bold text-2xl tracking-tight">ENGINE 761</div>
+          <div class="text-red-400 text-xs -mt-1 font-mono">INVENTORY CHECK</div>
+        </div>
+      </div>
+      <div class="text-right">
+        <div id="check-time" class="font-mono text-sm text-zinc-400"></div>
+        <div id="overall-progress" class="text-xl font-bold tabular-nums text-red-500">0/0</div>
+      </div>
+    </div>
+    
+    <!-- Search & Actions Bar -->
+    <div class="px-4 pb-3 flex gap-2">
+      <div class="flex-1 relative">
+        <input id="search" type="text" placeholder="Search items (e.g. SCBA, hose, radio)..." 
+               class="w-full bg-zinc-950 border border-zinc-700 focus:border-red-600 rounded-xl px-4 py-2.5 pl-10 text-base placeholder:text-zinc-500">
+        <i class="fa-solid fa-search absolute left-3.5 top-3.5 text-zinc-500"></i>
+      </div>
+      <button onclick="clearSearch()" 
+              class="px-3 py-2.5 bg-zinc-800 hover:bg-zinc-700 active:bg-zinc-600 border border-zinc-700 rounded-xl text-sm">
+        <i class="fa-solid fa-times"></i>
+      </button>
+    </div>
+  </div>
+
+  <!-- Stats / Quick Info -->
+  <div class="px-4 pt-4 no-print">
+    <div class="flex items-center justify-between text-sm mb-1">
+      <div class="flex items-center gap-x-2">
+        <span class="text-zinc-400">Overall</span>
+        <span id="overall-count" class="font-semibold tabular-nums"></span>
+      </div>
+      <button onclick="markAllVisible(true)" 
+              class="text-xs px-2.5 py-1 bg-emerald-900/60 hover:bg-emerald-900 active:bg-emerald-800 text-emerald-400 rounded-full border border-emerald-800">
+        <i class="fa-solid fa-check-double mr-1"></i>Check Vis
+      </button>
+      <button onclick="markAllVisible(false)" 
+              class="text-xs px-2.5 py-1 bg-amber-900/60 hover:bg-amber-900 active:bg-amber-800 text-amber-400 rounded-full border border-amber-800">
+        <i class="fa-solid fa-times mr-1"></i>Uncheck Vis
+      </button>
+      <button onclick="uncheckAll()" 
+              class="text-xs px-2.5 py-1 bg-red-900/60 hover:bg-red-900 active:bg-red-800 text-red-400 rounded-full border border-red-800">
+        <i class="fa-solid fa-times-circle mr-1"></i>Uncheck All
+      </button>
+    </div>
+    <div class="h-2.5 bg-zinc-900 rounded-full overflow-hidden border border-zinc-800">
+      <div id="overall-bar" class="progress-bar h-2.5 bg-gradient-to-r from-red-600 to-red-500" style="width:0%"></div>
+    </div>
+  </div>
+
+  <!-- Main Content: Sections -->
+  <div id="sections-container" class="px-2 pt-3 pb-4"></div>
+
+  <!-- Bottom Action Bar -->
+  <div class="fixed bottom-0 left-0 right-0 max-w-3xl mx-auto bg-zinc-900 border-t border-zinc-800 p-3 no-print z-50">
+    <div class="flex gap-2">
+      <button onclick="exportReport()" 
+              class="flex-1 flex items-center justify-center gap-x-2 bg-zinc-800 hover:bg-zinc-700 active:bg-zinc-600 border border-zinc-700 text-sm font-medium py-3 rounded-2xl">
+        <i class="fa-solid fa-file-export"></i>
+        <span>Export Report</span>
+      </button>
+      <button onclick="saveToHistory()" 
+              class="flex-1 flex items-center justify-center gap-x-2 bg-zinc-800 hover:bg-zinc-700 active:bg-zinc-600 border border-zinc-700 text-sm font-medium py-3 rounded-2xl">
+        <i class="fa-solid fa-save"></i>
+        <span>Log Check</span>
+      </button>
+      <button onclick="resetForNewCheck()" 
+              class="flex items-center justify-center gap-x-2 bg-red-800 hover:bg-red-700 active:bg-red-600 text-sm font-medium py-3 px-4 rounded-2xl">
+        <i class="fa-solid fa-redo"></i>
+      </button>
+    </div>
+    <div class="flex justify-center gap-4 mt-2 text-[10px] text-zinc-500">
+      <button onclick="showHistory()" class="hover:text-zinc-300 flex items-center gap-x-1">
+        <i class="fa-solid fa-history"></i> <span>History</span>
+      </button>
+      <button onclick="showHelp()" class="hover:text-zinc-300 flex items-center gap-x-1">
+        <i class="fa-solid fa-question-circle"></i> <span>Help</span>
+      </button>
+      <button onclick="window.print()" class="hover:text-zinc-300 flex items-center gap-x-1">
+        <i class="fa-solid fa-print"></i> <span>Print</span>
+      </button>
+    </div>
+  </div>
+</div>
+
+<!-- Modals -->
+<div id="report-modal" onclick="if (event.target.id === 'report-modal') hideReportModal()" class="hidden fixed inset-0 bg-black/80 z-[100] flex items-end sm:items-center justify-center no-print">
+  <div onclick="event.stopImmediatePropagation()" class="bg-zinc-900 w-full sm:max-w-lg sm:rounded-2xl sm:m-4 rounded-t-2xl p-4 border border-zinc-700 max-h-[85vh] overflow-auto">
+    <div class="flex justify-between items-center mb-3">
+      <div class="font-semibold text-lg">Inventory Check Report</div>
+      <button onclick="hideReportModal()" class="text-2xl leading-none px-2 text-zinc-400">&times;</button>
+    </div>
+    <div id="report-content" class="font-mono text-sm bg-black p-3 rounded-xl whitespace-pre-wrap border border-zinc-800"></div>
+    <div class="flex gap-2 mt-3">
+      <button onclick="copyReport()" class="flex-1 py-3 bg-red-700 hover:bg-red-600 active:bg-red-500 rounded-2xl font-medium text-sm">
+        <i class="fa-solid fa-copy mr-2"></i>COPY TO CLIPBOARD
+      </button>
+      <button onclick="hideReportModal()" class="px-5 py-3 bg-zinc-800 hover:bg-zinc-700 rounded-2xl text-sm border border-zinc-700">Close</button>
+    </div>
+  </div>
+</div>
+
+<div id="history-modal" onclick="if (event.target.id === 'history-modal') hideHistoryModal()" class="hidden fixed inset-0 bg-black/80 z-[100] flex items-end sm:items-center justify-center no-print">
+  <div onclick="event.stopImmediatePropagation()" class="bg-zinc-900 w-full sm:max-w-lg sm:rounded-2xl sm:m-4 rounded-t-2xl p-4 border border-zinc-700 max-h-[80vh] flex flex-col">
+    <div class="flex justify-between items-center mb-3">
+      <div class="font-semibold text-lg">Check History</div>
+      <button onclick="hideHistoryModal()" class="text-2xl leading-none px-2 text-zinc-400">&times;</button>
+    </div>
+    <div id="history-list" class="flex-1 overflow-auto text-sm space-y-2"></div>
+    <div class="pt-3 border-t border-zinc-800 mt-2 text-xs text-zinc-500">History is stored only on this device (localStorage).</div>
+  </div>
+</div>
+
+<script>
+// Tailwind script
+function initTailwind() {
+  document.querySelectorAll('script[src*="tailwind"]').forEach(s => {});
+}
+
+// Data
+const INVENTORY = [{"section": "Cab", "locations": [{"location": "Driver Seat", "items": ["Driver's Portable Radio", "Driver's Traffic Vest", "Driver Radio Harness", "2025 Map Book", "7911 Red Truck Binder & Log Book", "Fleet Fuel Card", "Radio Harness"]}, {"location": "Captain Seat", "items": ["Captain SCBA", "Portable Radio", "Radio Harness", "Traffic Vest", "FLIR TIC", "TIC Spare Battery", "Flashlights (4)", "Knox Box Keys", "ERG Book", "pH Paper", "Key Ring", "Fuel Card"]}, {"location": "Hydrant Seat", "items": ["HYD SCBA", "Portable Radio", "Radio Harness", "Traffic Vest", "4 Wild Land Jackets"]}, {"location": "Hose Seat", "items": ["HO SCBA", "Portable Radio", "Radio Harness", "Traffic Vest", "Life Jackets (4)"]}, {"location": "Spare Seat", "items": ["SPARE SCBA"]}, {"location": "Medical Cabinet", "items": ["MSA Altair 4X Detector & HCN"]}, {"location": "(Left) Medical", "items": ["Entry Control Board & Binoculars", "OB Kit", "Burn Kit", "1805 & 1805s masks", "Hand Sanitizer", "Medical Gloves S/M/L/XL (Only carry 1 box of each)", "Medical Face shield", "Surgical Masks"]}]}, {"section": "Right Side Compartments", "locations": [{"location": "Right Medical Compartment", "items": ["Medical Bag", "Defib", "Spare O2 Cylinder", "Blue Collar Bag"]}, {"location": "Right Pump Storage Lower", "items": ["Decon Box (Garbage Bags Etc.)", "Large Hose Keys (2)"]}, {"location": "Right Pump Panel", "items": ["4 x Large & 2 x Small Hose Keys"]}, {"location": "R1", "items": ["High Rise Hose Packs (3)", "High Rise Kit Bag", "PPV Fan", "3 Pails of Absorbent", "Red Decon Pale"]}, {"location": "R2", "items": ["3 X Grass Fire Packs", "Forcible Entry Kit W / K Tool Pouch", "KED", "Black Bin W / Seatbelts For Back Board"]}, {"location": "R3", "items": ["2 Throw Bags", "1 Utility Rope", "Hurst E-Combi Tool (Battery & Forcible Entry Tips)"]}, {"location": "R4", "items": ["Glass Master w/Glass punch", "Seat Belt Cutter", "Pry Axe X 2", "Bolt Cutters", "Bolt Cutters (2nd)", "Haligan", "Sledge Hammer", "Pick Head Axe", "Fubar", "STIHL K12 & Chain Saw", "Spare Fuel & Bar Oil", "1 Dry Chem Extinguisher", "1 Class A Extinguisher"]}, {"location": "Cylinder Compartment (Right)", "items": ["3 X 45 min SCBA Cylinders"]}]}, {"section": "Left Side Compartments", "locations": [{"location": "Driver Side Pump Compartment", "items": ["Wheel Chocks", "Large Hose Keys (3)", "Small Hose Keys (2)", "Bag Of Hearing Protection Head Phones"]}, {"location": "L1", "items": ["1 X Pony Length Of 100 mm Hose", "2 X 65 mm Hose", "1 X 45 mm Hose", "Driver SCBA", "1 - 65 mm To 2 X 45 mm Gated Y", "1 - 100 mm To 2 X 65 mm Gated Y", "1 - 38 mm Double Female", "1 - 38 mm Double Male", "1 - 65 mm Double Female", "1 - 65 mm Double Male", "1 - 65 mm Reducer To 45 mm", "1 - Tool Bag", "1 - Roll Of Fire Line Tape", "1 Roll Of Duct Tape"]}, {"location": "L2", "items": ["Extension Cord X 2", "1 - Bayco Light", "Elevator Kit", "Hopper Door Strap Kit", "RED Slim Jim Kit W/ White Pole", "4 Waist Harnesses for Aerial Ops"]}, {"location": "L3", "items": ["Water Cooler Bag", "Alarm For Life Bag W / Smoke Detectors", "DeWalt Drill and Impact Drill (2 spare batteries)", "DeWalt Sawz-all (blades and battery)", "1 X Socket Set Blue Case"]}, {"location": "L4", "items": ["1 Box Of Box Cribbing", "2 X Step cribbing", "1 Blue Tarps and 1 Overhaul covers", "1 Ladder Cribbing", "7 X Pylons"]}, {"location": "Cylinder Compartment (Left)", "items": ["3 X 45 min SCBA Cylinders"]}]}, {"section": "Top of Right Pump Panel", "locations": [{"location": "Top Storage", "items": ["4 X Squeegees", "Pop up Pool", "1 x snow/overhaul shovel", "4 Grass Fire Brooms"]}]}, {"section": "Aerial", "locations": [{"location": "Aerial Ladder", "items": ["N/A - No equipment checklist items"]}]}, {"section": "Rear of Truck", "locations": [{"location": "Rear Right Compartment", "items": ["4.3 M Roof Ladder", "3.0 M Attic Ladder", "2.0 M Pike Pole", "3.0 M Pike Pole", "2.0 M New York Hook", "1 Yellow Back Board"]}, {"location": "Rear Center Compartment", "items": ["Magnetic Base Covers X 2", "1 Blitz Fire Con. To 60 M Dead Load", "1 Commercial Line Pre Connected To 65 mm Outlet", "30 M 65 mm To 60 M 45 mm", "Hydrant Bag (2 x gate valves w/65mm to 100mm/2 x large hose keys/Hydrant wrench/Storz adaptor, Pipe Wrench)"]}, {"location": "Rear Left Compartment", "items": ["11 M Extension Ladder"]}]}];
+
+// State: { "section|location|itemIndex": {checked: bool, note: string}, ... }
+let state = {};
+let checkStartTime = null;
+let currentFilter = "";
+
+function loadState() {
+  try {
+    const saved = localStorage.getItem('e761_inv_state');
+    state = saved ? JSON.parse(saved) : {};
+  } catch(e) { state = {}; }
+  
+  try {
+    const ts = localStorage.getItem('e761_inv_start');
+    checkStartTime = ts ? new Date(parseInt(ts)) : new Date();
+  } catch(e) { checkStartTime = new Date(); }
+}
+
+function saveState() {
+  localStorage.setItem('e761_inv_state', JSON.stringify(state));
+  localStorage.setItem('e761_inv_start', checkStartTime.getTime().toString());
+}
+
+function getKey(section, location, idx) {
+  return `${section}|${location}|${idx}`;
+}
+
+function isChecked(section, location, idx) {
+  const k = getKey(section, location, idx);
+  return !!(state[k] && state[k].checked);
+}
+
+function getNote(section, location, idx) {
+  const k = getKey(section, location, idx);
+  return (state[k] && state[k].note) || "";
+}
+
+function setChecked(section, location, idx, checked) {
+  const k = getKey(section, location, idx);
+  if (!state[k]) state[k] = {};
+  state[k].checked = checked;
+  saveState();
+  updateProgress();
+}
+
+function setNote(section, location, idx, note) {
+  const k = getKey(section, location, idx);
+  if (!state[k]) state[k] = {};
+  state[k].note = note.trim();
+  saveState();
+}
+
+// Render everything
+function renderAll() {
+  const container = document.getElementById('sections-container');
+  
+  // Preserve which sections the user had manually expanded (so re-renders after bulk actions don't lose their view)
+  // On very first load (page open), we force all minimized.
+  const previouslyOpen = new Set();
+  if (!window._e761FirstRenderDone) {
+    window._e761FirstRenderDone = true;
+    // first time: leave empty set so all start closed
+  } else {
+    container.querySelectorAll('.section-content:not(.hidden)').forEach(el => {
+      const secDiv = el.closest('[data-section]');
+      if (secDiv && secDiv.dataset.section) previouslyOpen.add(secDiv.dataset.section);
+    });
+  }
+  
+  container.innerHTML = '';
+  
+  let globalIdx = 0; // not really needed
+  
+  INVENTORY.forEach((sec, secIdx) => {
+    const secDiv = document.createElement('div');
+    secDiv.className = `mb-3 border border-zinc-800 rounded-2xl overflow-hidden bg-zinc-900`;
+    secDiv.dataset.section = sec.section;
+    
+    // Compute section stats
+    let secTotal = 0;
+    let secChecked = 0;
+    sec.locations.forEach(loc => {
+      secTotal += loc.items.length;
+      loc.items.forEach((item, i) => {
+        if (isChecked(sec.section, loc.location, i)) secChecked++;
+      });
+    });
+    
+    // Header
+    const header = document.createElement('div');
+    header.className = `section-header bg-zinc-950 px-4 py-3 flex items-center justify-between border-b border-zinc-800`;
+    header.innerHTML = `
+      <div class="flex items-center gap-x-3">
+        <i class="fa-solid fa-chevron-down text-red-500 transition-transform" style="font-size:13px"></i>
+        <span class="font-semibold text-base">${sec.section}</span>
+      </div>
+      <div class="flex items-center gap-x-1 text-sm">
+        <span class="tabular-nums font-mono px-2 py-0.5 bg-zinc-800 rounded-full text-xs">${secChecked}/${secTotal}</span>
+        <button data-action="check-sec" class="text-emerald-400 hover:text-emerald-300 px-1.5 py-0.5 text-xs border border-emerald-900 rounded-full active:bg-emerald-950">all</button>
+        <button data-action="uncheck-sec" class="text-amber-400 hover:text-amber-300 px-1.5 py-0.5 text-xs border border-amber-900 rounded-full active:bg-amber-950">none</button>
+      </div>
+    `;
+    
+    // Initialize chevron for collapsed state (all start minimized)
+    const chevronInit = header.querySelector('.fa-chevron-down');
+    if (chevronInit) chevronInit.style.transform = 'rotate(-90deg)';
+    
+    // Content
+    const content = document.createElement('div');
+    content.className = `section-content hidden`;  // start all categories minimized
+    
+    sec.locations.forEach((loc, locIdx) => {
+      const locWrap = document.createElement('div');
+      locWrap.className = `border-b border-zinc-800 last:border-b-0`;
+      locWrap.dataset.location = loc.location;
+      
+      // Location header row
+      const locHead = document.createElement('div');
+      locHead.className = `px-4 py-2 bg-zinc-950/60 flex items-center text-sm font-medium text-red-300`;
+      locHead.innerHTML = `<span class="flex-1">${loc.location}</span><span class="text-[10px] text-zinc-500 tabular-nums font-mono">${loc.items.length} items</span>`;
+      
+      const itemsWrap = document.createElement('div');
+      itemsWrap.className = `divide-y divide-zinc-800`;
+      
+      loc.items.forEach((itemName, itemIdx) => {
+        const checked = isChecked(sec.section, loc.location, itemIdx);
+        const note = getNote(sec.section, loc.location, itemIdx);
+        
+        const row = document.createElement('div');
+        row.className = `item-row px-4 py-2.5 flex items-start gap-x-3 ${checked ? 'checked' : ''}`;
+        row.dataset.itemKey = getKey(sec.section, loc.location, itemIdx);
+        
+        row.innerHTML = `
+          <div class="pt-0.5">
+            <input type="checkbox" class="checkbox" ${checked ? 'checked' : ''}>
+          </div>
+          <div class="flex-1 min-w-0">
+            <div class="item-text text-[15px] leading-tight ${checked ? 'line-through text-zinc-500' : ''}">${itemName}</div>
+            <div class="notes-wrap mt-1 ${note ? '' : 'hidden'}">
+              <input type="text" class="note-input w-full" placeholder="Add note..." value="${note.replace(/"/g,'&quot;')}">
+            </div>
+          </div>
+          <div class="flex flex-col items-end gap-y-1 pt-0.5">
+            <button class="note-btn text-red-400 hover:text-red-300 px-1" title="Add note">
+              <i class="fa-solid fa-comment ${note ? 'fa-comment-dots' : 'fa-comment'} text-base"></i>
+            </button>
+          </div>
+        `;
+        
+        // Checkbox handler
+        const cb = row.querySelector('input[type="checkbox"]');
+        cb.addEventListener('change', (e) => {
+          setChecked(sec.section, loc.location, itemIdx, e.target.checked);
+          row.classList.toggle('checked', e.target.checked);
+          const txt = row.querySelector('.item-text');
+          if (txt) txt.classList.toggle('line-through', e.target.checked);
+          txt.classList.toggle('text-zinc-500', e.target.checked);
+          // If filtering, we may need to re-apply visibility after check? no
+        });
+        
+        // Note button
+        const noteBtn = row.querySelector('.note-btn');
+        const notesWrap = row.querySelector('.notes-wrap');
+        const noteInput = row.querySelector('.note-input');
+        
+        noteBtn.addEventListener('click', () => {
+          notesWrap.classList.toggle('hidden');
+          if (!notesWrap.classList.contains('hidden')) {
+            noteInput.focus();
+            noteInput.select();
+          }
+        });
+        
+        noteInput.addEventListener('input', (e) => {
+          setNote(sec.section, loc.location, itemIdx, e.target.value);
+          // update icon
+          const icon = noteBtn.querySelector('i');
+          icon.classList.toggle('fa-comment-dots', e.target.value.trim().length > 0);
+          icon.classList.toggle('fa-comment', e.target.value.trim().length === 0);
+        });
+        
+        // Also allow tapping the text row to toggle (except on input)
+        row.addEventListener('click', (e) => {
+          if (e.target.tagName === 'INPUT' || e.target.closest('.note-btn')) return;
+          cb.checked = !cb.checked;
+          cb.dispatchEvent(new Event('change'));
+        });
+        
+        itemsWrap.appendChild(row);
+      });
+      
+      locWrap.appendChild(locHead);
+      locWrap.appendChild(itemsWrap);
+      content.appendChild(locWrap);
+    });
+    
+    // Wire header clicks for collapse + check-all
+    const chevron = header.querySelector('.fa-chevron-down');
+    header.addEventListener('click', (e) => {
+      if (e.target.closest('button')) return;
+      const isOpen = !content.classList.contains('hidden');
+      content.classList.toggle('hidden', isOpen);
+      chevron.style.transform = isOpen ? 'rotate(-90deg)' : '';
+    });
+    
+    const checkBtn = header.querySelector('[data-action="check-sec"]');
+    checkBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      markSection(sec.section, true);
+    });
+    
+    const uncheckBtn = header.querySelector('[data-action="uncheck-sec"]');
+    uncheckBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      markSection(sec.section, false);
+    });
+    
+    secDiv.appendChild(header);
+    secDiv.appendChild(content);
+    container.appendChild(secDiv);
+  });
+  
+  // Apply open/closed state: on first open of page, all minimized.
+  // On later re-renders (bulk actions), restore whatever the user had expanded.
+  container.querySelectorAll(':scope > div[data-section]').forEach(secDiv => {
+    const secName = secDiv.dataset.section;
+    const contentEl = secDiv.querySelector('.section-content');
+    const chev = secDiv.querySelector('.fa-chevron-down');
+    const shouldOpen = previouslyOpen.has(secName);
+    if (shouldOpen && contentEl) {
+      contentEl.classList.remove('hidden');
+      if (chev) chev.style.transform = '';
+    } else if (contentEl) {
+      contentEl.classList.add('hidden');
+      if (chev) chev.style.transform = 'rotate(-90deg)';
+    }
+  });
+  
+  // Initial progress
+  updateProgress();
+  applyFilter(); // in case search already has value
+}
+
+// Update overall progress UI
+function updateProgress() {
+  let total = 0;
+  let checked = 0;
+  
+  INVENTORY.forEach(sec => {
+    sec.locations.forEach(loc => {
+      total += loc.items.length;
+      loc.items.forEach((_, i) => {
+        if (isChecked(sec.section, loc.location, i)) checked++;
+      });
+    });
+  });
+  
+  const pct = total > 0 ? Math.round(checked / total * 100) : 0;
+  
+  document.getElementById('overall-progress').textContent = `${checked}/${total}`;
+  document.getElementById('overall-count').textContent = `${checked} / ${total} checked  •  ${pct}%`;
+  const bar = document.getElementById('overall-bar');
+  bar.style.width = pct + '%';
+  
+  // Update per-section counts in headers (re-render is heavy, instead mutate)
+  updateSectionHeaders();
+}
+
+function updateSectionHeaders() {
+  document.querySelectorAll('#sections-container > div').forEach(secEl => {
+    const secName = secEl.dataset.section;
+    const secData = INVENTORY.find(s => s.section === secName);
+    if (!secData) return;
+    
+    let secTotal = 0, secChecked = 0;
+    secData.locations.forEach(loc => {
+      secTotal += loc.items.length;
+      loc.items.forEach((_, i) => { if (isChecked(secName, loc.location, i)) secChecked++; });
+    });
+    
+    const badge = secEl.querySelector('.tabular-nums');
+    if (badge) badge.textContent = `${secChecked}/${secTotal}`;
+  });
+}
+
+// Mark all items in a section
+function markSection(sectionName, checked) {
+  const secData = INVENTORY.find(s => s.section === sectionName);
+  if (!secData) return;
+  
+  secData.locations.forEach(loc => {
+    loc.items.forEach((_, i) => {
+      setChecked(sectionName, loc.location, i, checked);
+    });
+  });
+  
+  // Re-render is simplest to reflect
+  renderAll();
+}
+
+// Mark all currently visible (respecting search filter)
+function markAllVisible(checked) {
+  const container = document.getElementById('sections-container');
+  const rows = container.querySelectorAll('.item-row');
+  let any = false;
+  
+  rows.forEach(row => {
+    if (row.offsetParent === null) return; // hidden by filter or collapse
+    const key = row.dataset.itemKey;
+    if (!key) return;
+    const parts = key.split('|');
+    if (parts.length !== 3) return;
+    setChecked(parts[0], parts[1], parseInt(parts[2]), checked);
+    any = true;
+  });
+  
+  if (any) renderAll();
+}
+
+// Uncheck every item on the entire list (leaves notes and start time intact)
+function uncheckAll() {
+  INVENTORY.forEach(sec => {
+    sec.locations.forEach(loc => {
+      loc.items.forEach((_, i) => {
+        setChecked(sec.section, loc.location, i, false);
+      });
+    });
+  });
+  renderAll();
+}
+
+function applyFilter() {
+  const q = (document.getElementById('search').value || '').toLowerCase().trim();
+  currentFilter = q;
+  
+  const container = document.getElementById('sections-container');
+  
+  INVENTORY.forEach(sec => {
+    const secEl = container.querySelector(`div[data-section="${sec.section}"]`);
+    if (!secEl) return;
+    
+    let secHasMatch = false;
+    
+    sec.locations.forEach(loc => {
+      const locWraps = secEl.querySelectorAll(`div[data-location="${loc.location}"]`);
+      let locHasMatch = false;
+      
+      loc.items.forEach((item, i) => {
+        const key = getKey(sec.section, loc.location, i);
+        const row = secEl.querySelector(`[data-item-key="${key}"]`);
+        if (!row) return;
+        
+        const matches = !q || item.toLowerCase().includes(q) || loc.location.toLowerCase().includes(q);
+        row.style.display = matches ? '' : 'none';
+        if (matches) {
+          locHasMatch = true;
+          secHasMatch = true;
+        }
+      });
+      
+      // hide entire location block if no matches
+      locWraps.forEach(w => {
+        // count visible item rows inside
+        const visibleItems = w.querySelectorAll('.item-row[style=""]').length + w.querySelectorAll('.item-row:not([style])').length; // rough
+        // simpler: just show/hide based on whether any child items visible
+        const anyVisible = Array.from(w.querySelectorAll('.item-row')).some(r => r.style.display !== 'none');
+        w.style.display = (anyVisible || !q) ? '' : 'none';
+      });
+    });
+    
+    // If search active and no match in section, collapse it
+    const content = secEl.querySelector('.section-content');
+    const chevron = secEl.querySelector('.fa-chevron-down');
+    if (q) {
+      if (!secHasMatch) {
+        secEl.style.display = 'none';
+      } else {
+        secEl.style.display = '';
+        if (content) content.classList.remove('hidden');
+        if (chevron) chevron.style.transform = '';
+      }
+    } else {
+      secEl.style.display = '';
+    }
+  });
+}
+
+function clearSearch() {
+  const s = document.getElementById('search');
+  s.value = '';
+  applyFilter();
+}
+
+// Live search
+function setupSearch() {
+  const input = document.getElementById('search');
+  input.addEventListener('input', () => {
+    applyFilter();
+  });
+  
+  // Keyboard: / focuses search
+  document.addEventListener('keydown', (e) => {
+    if (e.key === '/' && document.activeElement.tagName === 'BODY') {
+      e.preventDefault();
+      input.focus();
+      input.select();
+    }
+    if (e.key === 'Escape' && document.activeElement === input) {
+      input.blur();
+      clearSearch();
+    }
+  });
+}
+
+// Time display
+function updateTimeDisplay() {
+  const el = document.getElementById('check-time');
+  if (!checkStartTime) checkStartTime = new Date();
+  
+  const update = () => {
+    const now = new Date();
+    const durMin = Math.round((now - checkStartTime) / 60000);
+    const timeStr = checkStartTime.toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'});
+    el.innerHTML = `Started ${timeStr} <span class="text-xs opacity-60">(${durMin}m ago)</span>`;
+  };
+  update();
+  setInterval(update, 30000);
+}
+
+// Export current missing items as nice report
+function exportReport() {
+  const now = new Date();
+  let missing = [];
+  let total = 0, checkedCount = 0;
+  
+  INVENTORY.forEach(sec => {
+    sec.locations.forEach(loc => {
+      loc.items.forEach((item, i) => {
+        total++;
+        const isOk = isChecked(sec.section, loc.location, i);
+        if (isOk) checkedCount++;
+        else {
+          const note = getNote(sec.section, loc.location, i);
+          missing.push({
+            section: sec.section,
+            location: loc.location,
+            item,
+            note
+          });
+        }
+      });
+    });
+  });
+  
+  const pct = total ? Math.round(checkedCount/total*100) : 0;
+  const duration = checkStartTime ? Math.round((now - checkStartTime)/60000) : 0;
+  
+  let report = `ENGINE 761 INVENTORY CHECK\n`;
+  report += `${now.toLocaleString()}\n`;
+  report += `Started: ${checkStartTime ? checkStartTime.toLocaleTimeString() : 'N/A'}  |  Duration: ~${duration} min\n`;
+  report += `Result: ${checkedCount}/${total} present  (${pct}%)\n`;
+  report += `Missing: ${missing.length}\n\n`;
+  
+  if (missing.length === 0) {
+    report += `✓ ALL ITEMS ACCOUNTED FOR\n`;
+  } else {
+    report += `MISSING / NOT CHECKED:\n`;
+    let currentSec = '';
+    let currentLoc = '';
+    missing.forEach(m => {
+      if (m.section !== currentSec) {
+        currentSec = m.section;
+        currentLoc = '';
+        report += `\n[${m.section}]\n`;
+      }
+      if (m.location !== currentLoc) {
+        currentLoc = m.location;
+        report += `  ${m.location}:\n`;
+      }
+      report += `    ☐ ${m.item}${m.note ? '  — ' + m.note : ''}\n`;
+    });
+  }
+  
+  // Notes summary
+  const notesExist = [];
+  INVENTORY.forEach(sec => {
+    sec.locations.forEach(loc => {
+      loc.items.forEach((item, i) => {
+        const n = getNote(sec.section, loc.location, i);
+        if (n) notesExist.push(`${sec.section} > ${loc.location} > ${item}: ${n}`);
+      });
+    });
+  });
+  if (notesExist.length) {
+    report += `\nNOTES / ISSUES:\n`;
+    notesExist.forEach(n => report += `• ${n}\n`);
+  }
+  
+  report += `\n— End of report —`;
+  
+  document.getElementById('report-content').textContent = report;
+  document.getElementById('report-modal').classList.remove('hidden');
+  document.getElementById('report-modal').classList.add('flex');
+}
+
+function hideReportModal() {
+  const m = document.getElementById('report-modal');
+  m.classList.remove('flex');
+  m.classList.add('hidden');
+}
+
+function copyReport() {
+  const text = document.getElementById('report-content').textContent;
+  navigator.clipboard.writeText(text).then(() => {
+    const orig = event.currentTarget;
+    const btns = document.querySelectorAll('#report-modal button');
+    btns.forEach(b => {
+      if (b.textContent.includes('COPY')) {
+        const old = b.innerHTML;
+        b.innerHTML = '<i class="fa-solid fa-check mr-2"></i>COPIED!';
+        setTimeout(() => { b.innerHTML = old; }, 1600);
+      }
+    });
+  }).catch(() => {
+    // fallback
+    prompt('Copy this report:', text);
+  });
+}
+
+// History
+function getHistory() {
+  try {
+    return JSON.parse(localStorage.getItem('e761_inv_history') || '[]');
+  } catch { return []; }
+}
+
+function saveHistoryEntry(entry) {
+  const h = getHistory();
+  h.unshift(entry); // newest first
+  // keep last 25
+  localStorage.setItem('e761_inv_history', JSON.stringify(h.slice(0,25)));
+}
+
+function saveToHistory() {
+  const now = new Date();
+  let missingCount = 0, total = 0;
+  const missingSummary = [];
+  
+  INVENTORY.forEach(sec => {
+    sec.locations.forEach(loc => {
+      loc.items.forEach((item, i) => {
+        total++;
+        if (!isChecked(sec.section, loc.location, i)) {
+          missingCount++;
+          if (missingSummary.length < 8) missingSummary.push(`${loc.location}: ${item}`);
+        }
+      });
+    });
+  });
+  
+  const entry = {
+    ts: now.getTime(),
+    date: now.toISOString(),
+    durationMin: checkStartTime ? Math.round((now - checkStartTime)/60000) : 0,
+    total,
+    present: total - missingCount,
+    missing: missingCount,
+    missingPreview: missingSummary
+  };
+  
+  saveHistoryEntry(entry);
+  
+  // Toast
+  const toast = document.createElement('div');
+  toast.className = `fixed bottom-20 left-1/2 -translate-x-1/2 bg-emerald-800 text-emerald-100 text-sm px-4 py-2 rounded-2xl shadow-xl z-[200] flex items-center gap-x-2`;
+  toast.innerHTML = `<i class="fa-solid fa-check"></i> Check logged to history`;
+  document.body.appendChild(toast);
+  setTimeout(() => toast.remove(), 1800);
+}
+
+function showHistory() {
+  const modal = document.getElementById('history-modal');
+  const list = document.getElementById('history-list');
+  const hist = getHistory();
+  
+  list.innerHTML = '';
+  
+  if (hist.length === 0) {
+    list.innerHTML = `<div class="text-center py-8 text-zinc-500">No previous checks logged on this device yet.</div>`;
+  } else {
+    hist.forEach((h, idx) => {
+      const d = new Date(h.ts);
+      const div = document.createElement('div');
+      div.className = `bg-zinc-950 border border-zinc-800 rounded-2xl p-3 text-sm`;
+      let html = `
+        <div class="flex justify-between">
+          <div>
+            <div class="font-medium">${d.toLocaleDateString()} ${d.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}</div>
+            <div class="text-xs text-zinc-400">${h.durationMin} min • ${h.present}/${h.total} present</div>
+          </div>
+          <div class="text-right">
+            <div class="font-mono text-lg tabular-nums ${h.missing > 0 ? 'text-amber-400' : 'text-emerald-400'}">${h.missing}</div>
+            <div class="text-[10px] text-zinc-500 -mt-1">missing</div>
+          </div>
+        </div>`;
+      if (h.missingPreview && h.missingPreview.length) {
+        html += `<div class="mt-2 text-xs text-amber-300/80">• ${h.missingPreview.slice(0,3).join('<br>• ')}${h.missingPreview.length>3 ? '<br>…' : ''}</div>`;
+      }
+      html += `<div class="mt-2 flex justify-end">
+        <button data-del="${idx}" class="text-red-400 hover:text-red-300 text-xs px-2 py-0.5">DELETE</button>
+      </div>`;
+      div.innerHTML = html;
+      
+      div.querySelector('[data-del]').addEventListener('click', () => {
+        if (confirm('Delete this history entry?')) {
+          const h2 = getHistory();
+          h2.splice(idx,1);
+          localStorage.setItem('e761_inv_history', JSON.stringify(h2));
+          showHistory(); // refresh
+        }
+      });
+      
+      list.appendChild(div);
+    });
+  }
+  
+  modal.classList.remove('hidden');
+  modal.classList.add('flex');
+}
+
+function hideHistoryModal() {
+  const m = document.getElementById('history-modal');
+  m.classList.remove('flex');
+  m.classList.add('hidden');
+}
+
+// Reset
+function resetForNewCheck() {
+  if (!confirm('Start a fresh inventory check? Current checkmarks and notes will be cleared.')) return;
+  
+  // optionally auto-log
+  // saveToHistory(); // uncomment if you want auto log on reset
+  
+  state = {};
+  checkStartTime = new Date();
+  saveState();
+  renderAll();
+  
+  // clear search
+  document.getElementById('search').value = '';
+  applyFilter();
+}
+
+function showHelp() {
+  alert(`ENGINE 761 QUICK INVENTORY
+
+HOW TO USE:
+• Tap any row or checkbox to mark present.
+• Tap the comment icon to add a note (e.g. "low battery", "cracked handle").
+• Use the search bar to filter while walking the truck (type "radio" or "hose").
+• All sections start minimized/collapsed when you open the page — tap any header to expand.
+• "all" / "none" buttons per section (check or uncheck whole section fast).
+• "Check Visible" checks everything matching current search.
+• "Uncheck All" clears all checkmarks (notes and timer stay).
+• Export Report gives a clean text summary of what's missing + notes. Copy it for your log or text message.
+• Log Check saves a quick summary to History (local to this phone/browser).
+
+TIPS FOR SPEED:
+- Do one section at a time, collapse when done.
+- Search for common items across the rig.
+- Add to your home screen for one-tap access (Safari: Share → Add to Home Screen).
+
+Data is saved automatically. State lives only on this device.`);
+}
+
+// Init
+function init() {
+  loadState();
+  
+  // If no start time or very old (> 8 hours), auto reset start
+  if (checkStartTime && (Date.now() - checkStartTime.getTime() > 1000*60*60*8)) {
+    checkStartTime = new Date();
+  }
+  
+  renderAll();
+  setupSearch();
+  updateTimeDisplay();
+  
+  // Keyboard hint
+  const search = document.getElementById('search');
+  search.placeholder = search.placeholder + '   ( / to focus)';
+  
+  // Make sure initial filter is clean
+  applyFilter();
+  
+  // Expose a couple things for debugging if needed
+  window.E761 = { renderAll, resetState: () => { localStorage.removeItem('e761_inv_state'); location.reload(); } };
+  
+  // First run tip (only once)
+  if (!localStorage.getItem('e761_inv_seen_help')) {
+    setTimeout(() => {
+      // silent
+    }, 8000);
+    localStorage.setItem('e761_inv_seen_help', '1');
+  }
+}
+
+init();
+</script>
+</body>
+</html>
